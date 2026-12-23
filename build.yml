@@ -1,0 +1,59 @@
+name: Build CINEMANA TV
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check icon
+        run: |
+          file icon0.png
+          file icon0.png | grep -q "PNG image data, 512 x 512"
+
+      - name: Install compiler and PS5 SDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 llvm-18 unzip
+          wget -q https://github.com/ps5-payload-dev/sdk/releases/latest/download/ps5-payload-sdk.zip
+          sudo unzip -q ps5-payload-sdk.zip -d /opt
+
+      - name: Build both ELF files
+        env:
+          PS5_PAYLOAD_SDK: /opt/ps5-payload-sdk
+        run: |
+          git clone https://github.com/kemalsanli/ps5-shortcut-payload-creator.git creator
+          git -C creator log -1 --format="creator commit: %H"
+          mkdir dist
+          build() {
+            make -C creator clean || true
+            make -C creator URL="$1" TITLE_NAME="$2" TITLE_ID="$3" ICON="$GITHUB_WORKSPACE/icon0.png" ELF="$4"
+            cp "creator/$4" dist/
+          }
+          build https://cinemana.shabakaty.cc/CTV "CINEMANA TV" CNTV00001 cinemana-tv.elf
+          build https://cinemana.shabakaty.com/home "CINEMANA Backup" CNTV00002 cinemana-backup.elf
+
+      - name: Verify output
+        run: |
+          cd dist
+          for f in *.elf; do
+            test -s "$f"
+            head -c 4 "$f" | grep -q ELF
+          done
+          sha256sum *.elf > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cinemana-tv
+          path: dist/
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "build-${{ github.run_number }}" dist/* --title "CINEMANA TV build ${{ github.run_number }}" --notes "Not yet tested on a console."
